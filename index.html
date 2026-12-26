@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>España en miniatura</title>
 <meta name="description" content="Explora los municipios de España convertidos en maquetas.">
-<meta name="theme-color" content="#b9c9ce">
+<meta name="theme-color" content="#1a66d2">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="es_ES">
 <meta property="og:title" content="España en miniatura">
@@ -17,44 +17,78 @@
 <meta property="og:image:alt" content="Maquetas de Madrid, Barcelona, Toledo, Benidorm y Santa Lucía de Tirajana">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="apple-touch-icon" href="icono.png">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 6 30 14 16 22 2 14z' fill='%23dfe0c6'/><path d='M2 14v5l14 8v-5z' fill='%237a5a43'/><path d='M30 14v5l-14 8v-5z' fill='%235e4432'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231a66d2'/><path d='M16 7 28 14 16 21 4 14z' fill='%23fff'/><path d='M4 14v4l12 7v-4z' fill='%23c3d3e8'/><path d='M28 14v4l-12 7v-4z' fill='%2396add0'/></svg>">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
+<link rel="preload" href="fonts/overpass-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="data/maquetas.json" as="fetch" crossorigin>
+<link rel="preload" href="data/espana.json" as="fetch" crossorigin>
+<link rel="modulepreload" href="vendor/maplibre-gl.mjs">
+<link rel="modulepreload" href="minis.js">
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <script type="module" src="app.js"></script>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01" stroke-width="3"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4.5 4.5h5.5v5.5H4.5zM14 4.5h5.5v5.5H14zM4.5 14h5.5v5.5H4.5zM14 14h5.5v5.5H14z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8 12 3.5 16.5 8M5 12.5V20h14v-7.5"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></symbol>
+</svg>
 <div id="map" role="application" aria-label="Mapa de España"></div>
 
 <header class="top" id="top">
-  <div class="search">
-    <h1>España en miniatura</h1>
-    <div class="field">
-      <input id="q" type="search" placeholder="Busca una ciudad o un pueblo" autocomplete="off" spellcheck="false"
-        role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" aria-label="Busca una ciudad o un pueblo">
-    </div>
-    <ul id="results" role="listbox" aria-label="Resultados" hidden></ul>
+  <div class="field">
+    <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+    <input id="q" type="text" inputmode="search" enterkeyhint="go" placeholder="Busca ciudad o pueblo" autocomplete="off" autocorrect="off" spellcheck="false"
+      role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" aria-label="Busca una ciudad o un pueblo">
+    <button type="button" id="q-clear" aria-label="Borrar" hidden><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
+  <ul id="results" role="listbox" aria-label="Resultados" hidden></ul>
 </header>
 
+<div class="title" id="title">
+  <h1>España en miniatura</h1>
+  <p id="title-count"></p>
+</div>
+
 <nav class="tools" id="tools" aria-label="Moverse por el mapa">
-  <button id="random" type="button" class="primary">Sorpréndeme</button>
-  <button id="home" type="button">Península</button>
-  <button id="canarias" type="button">Canarias</button>
+  <div class="pair">
+    <button id="home" type="button" aria-pressed="true">Península</button>
+    <button id="canarias" type="button" aria-pressed="false">Canarias</button>
+  </div>
+  <button id="all" type="button"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>Todas</button>
+  <button id="random" type="button"><svg class="icon" aria-hidden="true"><use href="#i-dice"/></svg>Sorpréndeme</button>
 </nav>
 
-<section id="strip" aria-label="Todas las maquetas">
-  <p><b>España en miniatura</b> <span id="strip-count"></span></p>
+<section id="strip" aria-label="Maquetas de las ciudades más pobladas">
   <ul id="strip-list"></ul>
 </section>
 
-<aside id="panel" aria-live="polite" hidden></aside>
+<aside id="panel" aria-label="Ficha del municipio" hidden></aside>
 
-<dialog id="viewer" aria-label="Maqueta a tamaño completo">
-  <img id="viewer-img" alt="">
-  <p id="viewer-name"></p>
-  <button type="button" id="viewer-close">Cerrar</button>
+<dialog id="gallery" aria-labelledby="g-title">
+  <header>
+    <h2 id="g-title">Todas las maquetas</h2>
+    <button type="button" id="g-sort" aria-pressed="false" aria-label="Orden alfabético">A-Z</button>
+    <button type="button" id="g-close" aria-label="Cerrar"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </header>
+  <div id="g-regions" role="group" aria-label="Comunidad"></div>
+  <ul id="g-list"></ul>
 </dialog>
 
+<dialog id="viewer" aria-labelledby="viewer-name">
+  <img id="viewer-img" alt="">
+  <div class="caption"><p id="viewer-name" aria-live="polite"></p><p id="viewer-sights"></p></div>
+  <button type="button" id="viewer-prev" aria-label="Maqueta anterior"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
+  <button type="button" id="viewer-next" aria-label="Maqueta siguiente"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
+  <button type="button" id="viewer-close" aria-label="Cerrar" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+</dialog>
+
+<p id="toast" role="status"></p>
 <p id="fail" role="alert" hidden></p>
 <noscript>Este mapa necesita JavaScript.</noscript>
 </body>

@@ -6,30 +6,41 @@ const fmt = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
 const fold = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const narrow = matchMedia("(max-width: 720px) and (min-height: 501px)"); // same as style.css
+const touch = matchMedia("(hover: none)");
 
 function fail(text) { $("fail").textContent = text; $("fail").hidden = false; }
 
 const load = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); });
 
+// --- Data: the miniatures first, the other 8,000 towns while the map is already usable ---
 let raw, spain;
 const debug = new URLSearchParams(location.search).has("debug"); // shows which model made each miniature
 let models = {};
+const restFile = load("data/resto.json");
+restFile.catch(() => {}); // handled where it is used
 try {
-  [raw, spain] = await Promise.all([load("data/municipios.json"), load("data/espana.json")]);
+  [raw, spain] = await Promise.all([load("data/maquetas.json"), load("data/espana.json")]);
   if (debug) models = await load("data/modelos.json");
 } catch (e) {
   fail("No se han podido cargar los datos del mapa. Recarga la página para volver a intentarlo.");
   throw e;
 }
 
-const cities = raw.municipios.map(([ine, name, prov, pop, lat, lon, wiki, sights], i) => {
-  const alt = wiki.replace(/_/g, " ").replace(/ \(.*\)$/, "");
+const REGIONS = { "Andalucía": "04 11 14 18 21 23 29 41", "Aragón": "22 44 50", "Asturias": "33", "Illes Balears": "07", "Canarias": "35 38", "Cantabria": "39", "Castilla-La Mancha": "02 13 16 19 45", "Castilla y León": "05 09 24 34 37 40 42 47 49", "Catalunya": "08 17 25 43", "Ceuta": "51", "Comunitat Valenciana": "03 12 46", "Extremadura": "06 10", "Galicia": "15 27 32 36", "La Rioja": "26", "Madrid": "28", "Melilla": "52", "Murcia": "30", "Navarra": "31", "País Vasco": "01 20 48" };
+const regionOf = (c) => Object.keys(REGIONS).find((r) => REGIONS[r].includes(c.ine.slice(0, 2)));
+
+const last = (c) => (c.wiki.replace(/_/g, " ").replace(/ \(.*\)$/, "")); // usual name, from Wikipedia
+function city([ine, name, prov, pop, lat, lon, wiki, rank, sights]) {
+  const c = { ine, name, label: name, prov: raw.provincias[prov], pop, lat, lon, wiki: wiki || name.replace(/ /g, "_"), rank, sights, ready: !!sights };
   // Double official names get the short, usual one on the map; the panel shows the full name.
-  const label = name.split("/").find((part) => fold(part) === fold(alt)) ?? name;
-  return { ine, name, label, prov: raw.provincias[prov], pop, lat, lon, wiki, sights, ready: !!sights, rank: i + 1, keys: [...new Set([fold(name), ...name.split("/").map(fold), fold(alt)])] };
-});
-const byIne = new Map(cities.map((c) => [c.ine, c]));
-const ready = cities.filter((c) => c.ready);
+  if (name.includes("/")) c.label = name.split("/").find((part) => fold(part) === fold(last(c))) ?? name;
+  return c;
+}
+const keysOf = (c) => (c.keys ??= [...new Set([fold(c.name), ...c.name.split("/").map(fold), fold(last(c))])]);
+
+const ready = raw.maquetas.map(city);
+const byIne = new Map(ready.map((c) => [c.ine, c]));
+let cities = ready; // every town, most populated first, once `everyone` is done
 
 const collection = (list) => ({
   type: "FeatureCollection",
@@ -37,7 +48,7 @@ const collection = (list) => ({
 });
 
 const only = (capa) => ["==", ["get", "capa"], capa];
-const COLOR = { backdrop: "#b9c9ce", land: "#dfe0c6", line: "#b9b99a", water: "#94b4bf", wood: "#cdd5b0", road: "#f6f4e8", edge1: "#8a6549", edge2: "#67493a", ink: "#25292b" };
+const COLOR = { backdrop: "#1a66d2", land: "#f5f7fa", line: "#c9d2de", water: "#8fc1f7", wood: "#dcebd4", road: "#d3dae4", edge1: "#c3d0e2", edge2: "#93a9c9" };
 const fadeEdge = ["interpolate", ["linear"], ["zoom"], 7.4, 1, 8.2, 0];
 
 const style = {
@@ -45,18 +56,18 @@ const style = {
   glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
   sources: {
     spain: { type: "geojson", data: spain, attribution: `Límites: <a href="https://www.ign.es/" target="_blank" rel="noopener">© Instituto Geográfico Nacional</a> (CC BY 4.0) · Población: INE · Maquetas generadas con IA` },
-    osm: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
-    pending: { type: "geojson", data: collection(cities.filter((c) => !c.ready)) },
+    osm: { type: "vector", url: "https://tiles.openfreemap.org/planet", maxzoom: 10 }, // rivers and main roads need no finer tiles
+    pending: { type: "geojson", data: collection([]) },
     reserved: { type: "geojson", data: collection([]) },
   },
   layers: [
     { id: "backdrop", type: "background", paint: { "background-color": COLOR.backdrop } },
-    { id: "edge2", type: "fill", source: "spain", filter: only("canto2"), paint: { "fill-color": COLOR.edge2, "fill-opacity": fadeEdge } },
-    { id: "edge1", type: "fill", source: "spain", filter: only("canto1"), paint: { "fill-color": COLOR.edge1, "fill-opacity": fadeEdge } },
+    { id: "edge2", type: "fill", source: "spain", maxzoom: 8.2, filter: only("canto2"), paint: { "fill-color": COLOR.edge2, "fill-opacity": fadeEdge } },
+    { id: "edge1", type: "fill", source: "spain", maxzoom: 8.2, filter: only("canto1"), paint: { "fill-color": COLOR.edge1, "fill-opacity": fadeEdge } },
     { id: "land", type: "fill", source: "spain", filter: only("tierra"), paint: { "fill-color": COLOR.land } },
-    { id: "wood", type: "fill", source: "osm", "source-layer": "landcover", minzoom: 9, filter: ["==", ["get", "class"], "wood"], paint: { "fill-color": COLOR.wood, "fill-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0, 10, 1] } },
-    { id: "river", type: "line", source: "osm", "source-layer": "waterway", minzoom: 7, filter: ["==", ["get", "class"], "river"], paint: { "line-color": COLOR.water, "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.8, 12, 3] } },
-    { id: "water", type: "fill", source: "osm", "source-layer": "water", minzoom: 7, filter: ["!=", ["get", "class"], "ocean"], paint: { "fill-color": COLOR.water } },
+    { id: "wood", type: "fill", source: "osm", "source-layer": "landcover", minzoom: 9, filter: ["==", ["get", "class"], "wood"], paint: { "fill-color": COLOR.wood, "fill-antialias": false, "fill-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0, 10, 1] } },
+    { id: "river", type: "line", source: "osm", "source-layer": "waterway", minzoom: 7.5, filter: ["==", ["get", "class"], "river"], paint: { "line-color": COLOR.water, "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.8, 12, 3] } },
+    { id: "water", type: "fill", source: "osm", "source-layer": "water", minzoom: 7.5, filter: ["!=", ["get", "class"], "ocean"], paint: { "fill-color": COLOR.water } },
     { id: "ocean", type: "fill", source: "osm", "source-layer": "water", minzoom: 9, filter: ["==", ["get", "class"], "ocean"], paint: { "fill-color": COLOR.backdrop } },
     { id: "road", type: "line", source: "osm", "source-layer": "transportation", minzoom: 8, filter: ["in", ["get", "class"], ["literal", ["motorway", "trunk", "primary"]]], paint: { "line-color": COLOR.road, "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 8, 0.8, 13, 5] } },
     { id: "provinces", type: "line", source: "spain", filter: only("provincias"), paint: { "line-color": COLOR.line, "line-width": ["interpolate", ["linear"], ["zoom"], 4, 0.5, 9, 1.5] } },
@@ -69,7 +80,7 @@ const style = {
         "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": ["interpolate", ["linear"], ["zoom"], 5, 11, 10, 13], "text-padding": 9,
         "text-anchor": "top", "text-offset": [0, 0.6], "text-max-width": 8,
       },
-      paint: { "text-color": "#5d6461", "text-halo-color": COLOR.land, "text-halo-width": 1.5 },
+      paint: { "text-color": "#5a6880", "text-halo-color": COLOR.land, "text-halo-width": 1.5 },
     },
     { // Invisible: keeps the names above from being written under the miniatures of minis.js.
       id: "reserved", type: "symbol", source: "reserved",
@@ -86,10 +97,10 @@ const CANARIAS = [[-18.3, 27.3], [-13.2, 29.5]];
 const box = (el) => el.getBoundingClientRect();
 // Room that the search box, the buttons and the city panel leave free, measured on screen.
 function freeRoom() {
-  const top = box($("top")), tools = box($("tools")), panel = $("panel").hidden ? null : box($("panel")), strip = box($("strip"));
-  if (narrow.matches) return { top: Math.max(top.bottom, tools.bottom) + 8, bottom: innerHeight - (panel ?? strip).top + 8, left: 0, right: 0 };
+  const top = box($("top")), tools = box($("tools")), panel = $("panel").hidden ? null : box($("panel"));
+  if (narrow.matches) return { top: (panel ? top : tools).bottom + 8, bottom: innerHeight - (panel ?? box($("title"))).top + 8, left: 0, right: 0 };
   const side = panel || innerWidth / innerHeight > 1.25;
-  return { top: side ? tools.bottom : top.bottom, bottom: 24, left: side ? (panel ?? top).right * (panel ? 1 : 0.92) : 0, right: 0 };
+  return { top: side ? tools.bottom : Math.max(top.bottom, tools.bottom), bottom: side ? 66 : panel ? 24 : innerHeight - box($("title")).top, left: side ? (panel ?? top).right * (panel ? 1 : 0.92) : 0, right: 0 };
 }
 const framing = (room) => ({ top: room.top + 18, bottom: room.bottom + 18, left: room.left + 14, right: room.right + 14 });
 
@@ -98,7 +109,7 @@ try {
   map = new maplibregl.Map({
     container: "map", style, bounds: HOME, fitBoundsOptions: { padding: framing(freeRoom()) },
     minZoom: 3.5, maxZoom: 13, maxBounds: [[-30, 20], [16, 50]], dragRotate: false, pitchWithRotate: false, touchPitch: false,
-    attributionControl: false, renderWorldCopies: false,
+    attributionControl: false, renderWorldCopies: false, fadeDuration: 120, pixelRatio: Math.min(devicePixelRatio || 1, 2),
     locale: { "NavigationControl.ZoomIn": "Acercar", "NavigationControl.ZoomOut": "Alejar", "AttributionControl.ToggleAttribution": "Créditos" },
   });
 } catch (e) {
@@ -107,6 +118,8 @@ try {
 }
 map.touchZoomRotate.disableRotation();
 map.keyboard.disableRotation();
+map.scrollZoom.setWheelZoomRate(1 / 320);
+map.scrollZoom.setZoomRate(1 / 75);
 map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
@@ -114,9 +127,9 @@ function lot() {
   const c = Object.assign(document.createElement("canvas"), { width: 40, height: 28 });
   const g = c.getContext("2d");
   const poly = (fill, ...p) => { g.fillStyle = fill; g.beginPath(); p.forEach(([x, y]) => g.lineTo(x, y)); g.fill(); };
-  poly(COLOR.edge1, [2, 11], [20, 21], [20, 27], [2, 17]);
-  poly(COLOR.edge2, [38, 11], [20, 21], [20, 27], [38, 17]);
-  poly("#c9b48f", [20, 1], [38, 11], [20, 21], [2, 11]);
+  poly("#a9b8cd", [2, 11], [20, 21], [20, 27], [2, 17]);
+  poly("#8295b0", [38, 11], [20, 21], [20, 27], [38, 17]);
+  poly("#dfe6ef", [20, 1], [38, 11], [20, 21], [2, 11]);
   return g.getImageData(0, 0, 40, 28);
 }
 map.setMissingStyleImageResolver(async (id) => {
@@ -124,15 +137,16 @@ map.setMissingStyleImageResolver(async (id) => {
   if (id === "blank") map.addImage("blank", { width: 100, height: 76, data: new Uint8Array(100 * 76 * 4) });
 });
 
-// On small screens the credits stay folded behind their (i) button.
-function foldCredits() {
-  if (innerWidth <= 1000 || innerHeight <= 500) document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-}
+// The credits show for a moment on large screens and then fold behind their (i) button.
+const foldCredits = () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
 
-let reserved = collection([]);
-const reserve = () => map.getSource("reserved")?.setData(reserved);
-map.once("load", reserve);
+const ENGINE = { codex: "Codex", gemini: "Gemini", magnific: "Muse" };
+const ENGINE_COLOR = { codex: "#8a4b00", gemini: "#0b6b45", magnific: "#8a2a86" };
+
+let reserved = collection([]), loaded = false;
+const reserve = () => { if (loaded) map.getSource("reserved").setData(reserved); };
 const minis = createMinis(map, ready, {
+  badge: (c) => ENGINE_COLOR[models[c.ine]?.[0]],
   onReserve(list) {
     reserved = collection(list.map((r) => r.c));
     // MapLibre books the size of the next zoom level, so ask for less than is drawn.
@@ -140,55 +154,45 @@ const minis = createMinis(map, ready, {
     reserve();
   },
 });
-$("strip-list").innerHTML = ready.map((c) => `<li><button type="button" data-ine="${c.ine}"><img src="img/s/${c.ine}.webp" alt="" width="320" height="269" loading="lazy"><span>${esc(c.name)}</span></button></li>`).join("");
-$("strip-count").textContent = `${ready.length} maquetas`;
-map.once("load", foldCredits);
+const onMap = new Promise((done) => map.once("load", done)).then(() => {
+  loaded = true;
+  reserve();
+  if (innerWidth <= 1000 || innerHeight <= 500) foldCredits(); else setTimeout(foldCredits, 6000);
+});
 
-// --- Debug: open the map with ?debug to see the model behind each miniature ----------
-const ENGINE = { codex: "Codex", gemini: "Gemini", magnific: "Muse" };
-const modelText = (c) => { const [, image, agent, day] = models[c.ine]; return `${image}, con ${agent}. ${day.split("-").reverse().join("/")}`; };
-if (debug) {
-  const made = (e) => ready.filter((c) => models[c.ine]?.[0] === e);
-  const names = (e) => made(e).map((c) => `.minis .name[data-ine="${c.ine}"]`).join();
-  document.head.append(Object.assign(document.createElement("style"), { textContent: Object.keys(ENGINE).filter((e) => made(e).length).map((e) => `${names(e)} { background: var(--${e}); }`).join("\n") }));
-  document.body.classList.add("debug");
-  const gallery = Object.assign(document.createElement("dialog"), { id: "models" });
-  document.body.append(gallery);
-  for (const e of Object.keys(ENGINE)) {
-    const b = Object.assign(document.createElement("button"), { type: "button", className: e, textContent: `${ENGINE[e]}: ${made(e).length}` });
-    b.onclick = () => {
-      gallery.innerHTML = `<header><h2>${b.textContent}</h2><button type="button" class="shut">Cerrar</button></header>
-        <ul>${made(e).map((c) => `<li><button type="button" data-ine="${c.ine}"><img src="img/m/${c.ine}.webp" alt="" width="640" height="538" loading="lazy"><b>${esc(c.name)}</b></button></li>`).join("")}</ul>`;
-      gallery.showModal();
-      gallery.scrollTop = 0;
-    };
-    $("tools").append(b);
-  }
-  gallery.onclick = (e) => {
-    const b = e.target.closest("button");
-    if (b?.dataset.ine) openViewer(byIne.get(b.dataset.ine));
-    else if (b) gallery.close();
-  };
-}
+const everyone = restFile.then((rows) => {
+  const rest = rows.map(city), taken = new Set(ready.map((c) => c.rank));
+  let rank = 0;
+  for (const c of rest) { do rank++; while (taken.has(rank)); c.rank = rank; byIne.set(c.ine, c); }
+  cities = [...ready, ...rest].sort((a, b) => a.rank - b.rank);
+  onMap.then(() => map.getSource("pending").setData(collection(rest)));
+  if (!list.hidden) render();
+}).catch(() => fail("No se han podido cargar los pueblos sin maqueta. Las maquetas sí funcionan."));
+
+const thumb = (c) => `<img src="img/s/${c.ine}.webp" alt="" width="320" height="269" loading="lazy" decoding="async">`;
 
 // --- Selecting a city ---------------------------------------------------------------
 let selected = null, place = HOME; // `place`: region on screen until the user moves the map
 const slug = (c) => `#/${c.ine}/${fold(c.name).replace(/ /g, "-")}`;
 const people = (c) => `${fmt.format(c.pop)} habitantes`;
+const where = (c) => { const r = regionOf(c); return [c.prov, r].filter((t, i, a) => t && t !== c.name && a.indexOf(t) === i).map(esc).join(", "); };
 
-function nearest(c) {
-  const k = Math.cos((c.lat * Math.PI) / 180);
-  const d = (o) => Math.hypot((o.lon - c.lon) * k, o.lat - c.lat);
-  return ready.filter((o) => o !== c).sort((a, b) => d(a) - d(b)).slice(0, 3);
+function nearest(c) { // the three closest miniatures and their distance in a straight line
+  const r = Math.PI / 180, km = (o) => 12742 * Math.asin(Math.sqrt(Math.sin(((o.lat - c.lat) * r) / 2) ** 2 + Math.cos(c.lat * r) * Math.cos(o.lat * r) * Math.sin(((o.lon - c.lon) * r) / 2) ** 2));
+  return ready.filter((o) => o !== c).map((o) => [o, Math.max(1, Math.round(km(o)))]).sort((a, b) => a[1] - b[1]).slice(0, 3);
 }
+const step = (c, by) => ready[(ready.indexOf(c) + by + ready.length) % ready.length];
 
+const FLIGHT = { speed: 2.2, curve: 1.3, maxDuration: 1900 };
 // Puts the city in the middle of the free room, close enough to enjoy its miniature.
 function focusOn(c, animate = true) {
   const padding = freeRoom();
-  const size = Math.min(380, (innerWidth - padding.left - padding.right) * 0.74, (innerHeight - padding.top - padding.bottom) * 0.95);
+  const size = Math.min(420, (innerWidth - padding.left - padding.right) * 0.8, (innerHeight - padding.top - padding.bottom) * 0.95);
   const view = { center: [c.lon, c.lat], zoom: c.ready ? minis.zoomFor(c, size) : 9.6, padding };
-  if (animate) map.flyTo({ ...view, speed: 1.4, maxDuration: 3500 }); else map.jumpTo(view);
+  if (animate) map.flyTo({ ...view, ...FLIGHT }); else map.jumpTo(view);
 }
+
+const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 function select(c, { fly = true, push = true } = {}) {
   selected = c;
@@ -197,18 +201,24 @@ function select(c, { fly = true, push = true } = {}) {
   foldCredits();
   const panel = $("panel");
   panel.innerHTML = `
-    <button type="button" class="close" aria-label="Cerrar ficha">×</button>
-    <h2>${esc(c.name)}</h2>
-    <p class="where">${c.prov === c.name ? "" : `${esc(c.prov)}. `}${people(c)}</p>
+    <div class="panel-bar">
+      <span>${c.ready ? `${fmt.format(c.rank)}.º más poblado` : "Sin maqueta todavía"}</span>
+      ${c.ready ? `<button type="button" data-step="-1" aria-label="Anterior: ${esc(step(c, -1).name)}">${icon("left")}</button>
+      <button type="button" data-step="1" aria-label="Siguiente: ${esc(step(c, 1).name)}">${icon("right")}</button>` : ""}
+      <button type="button" class="close" aria-label="Cerrar ficha">${icon("close")}</button>
+    </div>
+    <div class="sign${c.ready ? "" : " plain"}"><h2>${esc(c.name)}</h2>${where(c) ? `<p>${where(c)}</p>` : ""}</div>
+    <p class="people"><b>${fmt.format(c.pop)}</b> habitantes</p>
     ${c.ready
-      ? `<ul aria-label="Lo que verás en la maqueta">${c.sights.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`
-      : `<p class="pending">Su maqueta aún no está construida. Las construimos de más a menos habitantes y esta es la número ${fmt.format(c.rank)}.</p>`}
-    ${models[c.ine] ? `<p class="model"><b class="${models[c.ine][0]}">${ENGINE[models[c.ine][0]]}</b> ${esc(modelText(c))}</p>` : ""}
+      ? (c.sights.length ? `<p class="sights">Busca en la maqueta: ${esc(new Intl.ListFormat("es").format(c.sights))}.</p>` : "")
+      : `<p class="sights">Las maquetas se construyen de más a menos habitantes. A ${esc(c.name)} le toca el turno ${fmt.format(c.rank)}.</p>`}
+    ${models[c.ine] ? `<p class="model"><b style="background:${ENGINE_COLOR[models[c.ine][0]]}">${ENGINE[models[c.ine][0]]}</b> ${esc(modelText(c))}</p>` : ""}
     <div class="panel-actions">
-      ${c.ready ? `<button type="button" class="open">Ver maqueta grande</button>` : ""}
+      ${c.ready ? `<button type="button" class="open">Ver en grande</button>` : ""}
+      <button type="button" class="share">${icon("share")}Compartir</button>
       <a href="https://es.wikipedia.org/wiki/${encodeURIComponent(c.wiki)}" target="_blank" rel="noopener">Wikipedia</a>
     </div>
-    <p class="near">Maquetas más cercanas<br>${nearest(c).map((o) => `<button type="button" data-ine="${o.ine}">${esc(o.name)}</button>`).join("")}</p>`;
+    <div class="near" role="group" aria-label="Maquetas cercanas, en línea recta">${nearest(c).map(([o, km]) => `<button type="button" data-ine="${o.ine}">${thumb(o)}<span>${esc(o.label)}</span><b>${fmt.format(km)} km</b></button>`).join("")}</div>`;
   panel.hidden = false;
   panel.scrollTop = 0;
   document.body.classList.add("has-panel");
@@ -219,6 +229,7 @@ function select(c, { fly = true, push = true } = {}) {
 }
 
 function deselect({ push = true } = {}) {
+  if (!selected && $("panel").hidden) return;
   selected = null;
   minis.select(null);
   $("panel").hidden = true;
@@ -231,7 +242,7 @@ function goTo(bounds, animate = true) {
   deselect();
   place = bounds;
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
-  map.fitBounds(bounds, { padding: framing(freeRoom()), speed: 1.6, maxDuration: 3500, animate });
+  map.fitBounds(bounds, { padding: framing(freeRoom()), ...FLIGHT, animate });
 }
 // Turning the phone or resizing the window keeps in view what was being looked at.
 let moved = false;
@@ -240,32 +251,137 @@ map.on("resize", () => {
   if (selected && !moved) focusOn(selected, false);
   else if (place) { const p = place; goTo(p, false); }
 });
+map.on("moveend", () => {
+  const west = map.getCenter().lng < -12.5;
+  $("home").setAttribute("aria-pressed", !west);
+  $("canarias").setAttribute("aria-pressed", west);
+});
 
-function openViewer(c) {
-  $("viewer-img").src = `img/l/${c.ine}.webp`;
-  $("viewer-img").alt = `Maqueta de ${c.name}: ${c.sights.join(", ")}`;
-  $("viewer-name").textContent = models[c.ine] ? `${c.name} (${ENGINE[models[c.ine][0]]})` : c.name;
-  $("viewer").showModal();
+// The title lives on the sea: it leaves as soon as the map comes closer.
+const nearby = () => document.body.classList.toggle("close-up", map.getZoom() > startZoom + 0.35);
+let startZoom = map.getZoom();
+map.on("zoom", nearby);
+map.on("resize", () => { if (place) startZoom = map.getZoom(); nearby(); });
+
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("on"), 2200);
+}
+async function share(c) {
+  const url = location.href.split(/[?#]/)[0] + slug(c);
+  if (touch.matches && navigator.share) { navigator.share({ title: `${c.name} en miniatura`, url }).catch(() => {}); return; }
+  try { await navigator.clipboard.writeText(url); toast("Enlace copiado"); } catch { prompt("Copia el enlace:", url); }
 }
 
 $("panel").addEventListener("click", (e) => {
   const b = e.target.closest("button");
-  if (!b) return;
-  if (b.classList.contains("close")) { deselect(); map.getCanvas().focus(); }
+  if (!b || !selected) return;
+  if (b.classList.contains("close")) { deselect(); map.getCanvas().focus({ preventScroll: true }); }
   else if (b.classList.contains("open")) openViewer(selected);
+  else if (b.classList.contains("share")) share(selected);
+  else if (b.dataset.step) { const by = b.dataset.step; select(step(selected, +by)); $("panel").querySelector(`[data-step="${by}"]`).focus(); }
   else select(byIne.get(b.dataset.ine));
 });
+
+// Horizontal or downward swipes, for the phone.
+function onSwipe(el, act, when = () => true) {
+  let from = null;
+  el.addEventListener("touchstart", (e) => { from = e.touches.length === 1 && when() ? e.touches[0] : null; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (!from) return;
+    const x = e.changedTouches[0].clientX - from.clientX, y = e.changedTouches[0].clientY - from.clientY;
+    from = null;
+    if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) act(x < 0 ? "left" : "right");
+    else if (y > 60 && y > 2 * Math.abs(x)) act("down");
+  }, { passive: true });
+}
+onSwipe($("panel"), (way) => {
+  if (way === "down") deselect();
+  else if (selected?.ready) select(step(selected, way === "left" ? 1 : -1));
+}, () => narrow.matches && $("panel").scrollTop === 0);
+
+// --- Viewer: one miniature, as large as the screen allows ---------------------------
+let viewed = null;
+function openViewer(c) {
+  viewed = c;
+  const img = $("viewer-img"), big = new Image();
+  img.src = `img/m/${c.ine}.webp`; // usually loaded already
+  img.alt = `Maqueta de ${c.name}: ${c.sights.join(", ")}`;
+  big.src = `img/l/${c.ine}.webp`;
+  big.decode().then(() => { if (viewed === c) img.src = big.src; }, () => {});
+  $("viewer-name").textContent = models[c.ine] ? `${c.name} (${ENGINE[models[c.ine][0]]})` : c.name;
+  $("viewer-sights").textContent = new Intl.ListFormat("es").format(c.sights);
+  if (!$("viewer").open) $("viewer").showModal();
+  for (const by of [1, -1]) new Image().src = `img/m/${step(c, by).ine}.webp`;
+}
+const turn = (by) => openViewer(step(viewed, by));
+$("viewer-prev").onclick = () => turn(-1);
+$("viewer-next").onclick = () => turn(1);
 $("viewer-close").onclick = () => $("viewer").close();
 $("viewer").onclick = (e) => { if (e.target === $("viewer")) $("viewer").close(); };
+$("viewer").onkeydown = (e) => { if (e.key === "ArrowLeft") turn(-1); if (e.key === "ArrowRight") turn(1); };
+$("viewer").onclose = () => { if (viewed && viewed !== selected && !$("gallery").open) select(viewed); viewed = null; };
+onSwipe($("viewer"), (way) => { if (way === "down") $("viewer").close(); else turn(way === "left" ? 1 : -1); });
 
+// --- Gallery: every miniature, by region --------------------------------------------
+const inRegion = (r) => ready.filter((c) => !r || (r.startsWith("modelo:") ? models[c.ine]?.[0] === r.slice(7) : regionOf(c) === r));
+let region = "", az = false;
+function fillGallery() {
+  const some = inRegion(region);
+  if (az) some.sort((a, b) => a.label.localeCompare(b.label, "es"));
+  $("g-regions").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.region === region));
+  $("g-sort").setAttribute("aria-pressed", az);
+  $("g-list").innerHTML = some.map((c) => `<li><button type="button" data-ine="${c.ine}">${thumb(c)}<b>${esc(c.label)}</b><small>${people(c)}</small></button></li>`).join("");
+  $("g-list").scrollTop = 0;
+}
+function openGallery() {
+  if (!$("g-regions").children.length) {
+    const chips = [["", "Toda España"], ...Object.keys(REGIONS).map((r) => [r, r]), ...(debug ? Object.keys(ENGINE).map((e) => [`modelo:${e}`, ENGINE[e]]) : [])];
+    $("g-regions").innerHTML = chips.map(([r, text]) => [r, text, inRegion(r).length]).filter(([, , n]) => n)
+      .map(([r, text, n]) => `<button type="button" data-region="${esc(r)}">${esc(text)} <small>${n}</small></button>`).join("");
+    fillGallery();
+  }
+  $("gallery").showModal();
+}
+$("g-regions").onclick = (e) => { const b = e.target.closest("button"); if (b) { region = b.dataset.region; fillGallery(); } };
+$("g-sort").onclick = () => { az = !az; fillGallery(); };
+$("g-close").onclick = () => $("gallery").close();
+$("gallery").onclick = (e) => {
+  if (e.target === $("gallery")) $("gallery").close();
+  const b = e.target.closest("[data-ine]");
+  if (b) { $("gallery").close(); select(byIne.get(b.dataset.ine)); }
+};
+$("all").onclick = openGallery;
+const modelText = (c) => { const [, image, agent, day] = models[c.ine]; return `${image}, con ${agent}. ${day.split("-").reverse().join("/")}`; };
+
+// --- Pointer on the map -------------------------------------------------------------
+const pendingAt = (point) => (loaded ? byIne.get(map.queryRenderedFeatures(point, { layers: ["pending"] })[0]?.properties.ine) : null);
 map.on("click", (e) => {
-  const c = byIne.get(minis.cityAt(e.originalEvent.target) ?? map.queryRenderedFeatures(e.point, { layers: ["pending"] })[0]?.properties.ine);
+  const c = minis.cityAt(e.point, touch.matches ? 20 : 10) ?? pendingAt(e.point);
   if (!c) return;
   if (c === selected && c.ready) openViewer(c); else select(c);
 });
-map.on("mouseenter", "pending", () => { map.getCanvas().style.cursor = "pointer"; });
-map.on("mouseleave", "pending", () => { map.getCanvas().style.cursor = ""; });
+let over = null;
+map.on("mousemove", (e) => { // at most once per frame
+  if (touch.matches) return;
+  const first = !over;
+  over = e.point;
+  if (first) requestAnimationFrame(() => {
+    const at = over; over = null;
+    if (!at || map.isMoving()) return;
+    const c = minis.cityAt(at);
+    minis.hover(c);
+    map.getCanvas().style.cursor = c || pendingAt(at) ? "pointer" : "";
+  });
+});
+map.on("mouseout", () => minis.hover(null));
+map.on("movestart", () => minis.hover(null));
 
+$("title-count").textContent = `${ready.length} ciudades convertidas en maquetas`;
+$("strip-list").innerHTML = ready.slice(0, 40).map((c) => `<li><button type="button" data-ine="${c.ine}">${thumb(c)}<span>${esc(c.label)}</span></button></li>`).join("");
 $("strip-list").onclick = (e) => { const b = e.target.closest("button"); if (b) select(byIne.get(b.dataset.ine)); };
 $("home").onclick = () => goTo(HOME);
 $("canarias").onclick = () => goTo(CANARIAS);
@@ -278,50 +394,72 @@ $("random").onclick = () => {
 const input = $("q"), list = $("results");
 let hits = [], active = -1;
 
-function find(text) {
-  const q = fold(text);
-  if (!q) return [];
-  const score = (c) => Math.min(...c.keys.map((k) => (k === q ? 0 : k.startsWith(q) ? 1 : ` ${k}`.includes(` ${q}`) ? 2 : k.includes(q) ? 3 : 9)));
+const RECENT = "recientes";
+function recent() { try { return (JSON.parse(localStorage.getItem(RECENT)) ?? []).map((i) => byIne.get(i)).filter(Boolean); } catch { return []; } }
+function remember(c) { try { localStorage.setItem(RECENT, JSON.stringify([c, ...recent().filter((o) => o !== c)].slice(0, 5).map((o) => o.ine))); } catch { /* private window */ } }
+
+function find(q) {
+  const score = (c) => Math.min(...keysOf(c).map((k) => (k === q ? 0 : k.startsWith(q) ? 1 : ` ${k}`.includes(` ${q}`) ? 2 : k.includes(q) ? 3 : 9)));
   // `cities` is already sorted by population and sort() is stable.
   return cities.map((c) => [score(c), c]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).slice(0, 8).map(([, c]) => c);
 }
 function mark(i) {
   active = i;
-  [...list.children].forEach((li, k) => { if (li.id) li.setAttribute("aria-selected", k === i); });
-  if (i >= 0) { input.setAttribute("aria-activedescendant", `r${i}`); list.children[i].scrollIntoView({ block: "nearest" }); }
+  const options = list.querySelectorAll("[role=option]");
+  options.forEach((li, k) => li.setAttribute("aria-selected", k === i));
+  if (i >= 0) { input.setAttribute("aria-activedescendant", `r${i}`); options[i].scrollIntoView({ block: "nearest" }); }
   else input.removeAttribute("aria-activedescendant");
 }
 function show(open) { list.hidden = !open; input.setAttribute("aria-expanded", open); }
 function render() {
-  hits = find(input.value);
-  list.innerHTML = hits.map((c, i) => `<li id="r${i}" role="option" aria-selected="false">${c.ready ? `<img src="img/s/${c.ine}.webp" alt="">` : `<span class="lot"></span>`}<span><b>${esc(c.name)}</b><small>${esc(c.prov)}${c.ready ? "" : ", sin maqueta aún"}</small></span></li>`).join("")
-    || `<li class="none">Ningún municipio se llama así.</li>`;
-  show(!!fold(input.value));
-  mark(hits.length ? 0 : -1);
+  const q = fold(input.value), past = q ? [] : recent();
+  hits = q ? find(q) : past.length ? past : ready.slice(0, 6);
+  $("q-clear").hidden = !input.value;
+  list.innerHTML = (q ? "" : `<li class="head" role="presentation">${past.length ? "Lo último que has buscado" : "Las más pobladas"}</li>`)
+    + (hits.map((c, i) => `<li id="r${i}" role="option" aria-selected="false">${c.ready ? `<img src="img/s/${c.ine}.webp" alt="" width="320" height="269">` : `<span class="lot"></span>`}<span><b>${esc(c.name)}</b><small>${esc(c.prov)}${c.ready ? "" : ", sin maqueta aún"}</small></span></li>`).join("")
+    || `<li class="none">${cities === ready ? "Cargando los pueblos…" : "Ningún municipio se llama así."}</li>`);
+  show(true);
+  mark(q && hits.length ? 0 : -1);
 }
+function clear() { input.value = ""; $("q-clear").hidden = true; }
 function choose(i) {
-  if (!hits[i]) return;
-  input.value = ""; show(false); input.blur();
-  select(hits[i]);
+  const c = hits[i];
+  if (!c) return;
+  clear(); show(false); input.blur();
+  remember(c);
+  select(c);
 }
 input.addEventListener("input", render);
-input.addEventListener("focus", () => { if (fold(input.value)) render(); });
+input.addEventListener("focus", render);
 input.addEventListener("blur", () => show(false));
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter") choose(active);
-  else if (e.key === "Escape") { input.value = ""; show(false); }
+  else if (e.key === "Escape") { if (input.value) { clear(); render(); } else input.blur(); e.stopPropagation(); }
   else if (hits.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
-    mark((active + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length);
+    mark((active + (e.key === "ArrowDown" ? 1 : active < 0 ? 0 : -1) + hits.length) % hits.length);
   }
 });
+$("q-clear").addEventListener("pointerdown", (e) => e.preventDefault());
+$("q-clear").onclick = () => { clear(); input.focus(); render(); };
 list.addEventListener("pointerdown", (e) => e.preventDefault()); // keep focus so blur does not close the list first
 list.addEventListener("click", (e) => { const li = e.target.closest("li[id]"); if (li) choose(+li.id.slice(1)); });
 
+// "/" jumps to the search box, Escape closes the city.
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]") || e.target.matches?.("input, select")) return;
+  if (e.key === "/") { e.preventDefault(); input.focus(); }
+  else if (e.key === "Escape" && selected) deselect();
+});
+
 // --- One link per city --------------------------------------------------------------
-function route() {
-  const c = byIne.get(location.hash.split("/")[1]);
+async function route() {
+  const ine = location.hash.split("/")[1];
+  if (ine && !byIne.has(ine)) await everyone;
+  const c = byIne.get(ine);
   if (c) select(c, { push: false }); else deselect({ push: false });
 }
 addEventListener("popstate", route);
-if (location.hash) map.once("load", route);
+if (location.hash) route();
+
+window.app = { map, minis }; // for scripts/probar.py
