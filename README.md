@@ -1,6 +1,6 @@
-# España en miniatura
+# Espaniatura
 
-Mapa para explorar los municipios de España convertidos en maquetas: https://xatpy.github.io/espana-en-miniatura/
+Mapa para explorar los municipios de España convertidos en maquetas: https://www.chapiware.com/espaniatura/
 
 Las maquetas están generadas con IA: evocan cada lugar, no son planos.
 

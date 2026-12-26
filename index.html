@@ -3,19 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>España en miniatura</title>
+<title>Espaniatura</title>
 <meta name="description" content="Explora los municipios de España convertidos en maquetas.">
 <meta name="theme-color" content="#1a66d2">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="es_ES">
-<meta property="og:title" content="España en miniatura">
+<meta property="og:title" content="Espaniatura">
 <meta property="og:description" content="Explora los municipios de España convertidos en maquetas.">
-<meta property="og:url" content="https://xatpy.github.io/espana-en-miniatura/">
-<meta property="og:image" content="https://xatpy.github.io/espana-en-miniatura/compartir.jpg">
+<meta property="og:site_name" content="Espaniatura">
+<meta property="og:url" content="https://www.chapiware.com/espaniatura/">
+<meta property="og:image" content="https://www.chapiware.com/espaniatura/compartir.jpg">
+<meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Maquetas de Madrid, Barcelona, Toledo, Benidorm y Santa Lucía de Tirajana">
+<meta property="og:image:alt" content="Mapa de España con sus ciudades convertidas en maquetas">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Espaniatura">
+<meta name="twitter:description" content="Explora los municipios de España convertidos en maquetas.">
+<meta name="twitter:image" content="https://www.chapiware.com/espaniatura/compartir.jpg">
+<link rel="canonical" href="https://www.chapiware.com/espaniatura/">
+<script>if (location.hostname === "xatpy.github.io") location.replace("https://www.chapiware.com/espaniatura/" + location.search + location.hash);</script>
 <link rel="apple-touch-icon" href="icono.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231a66d2'/><path d='M16 7 28 14 16 21 4 14z' fill='%23fff'/><path d='M4 14v4l12 7v-4z' fill='%23c3d3e8'/><path d='M28 14v4l-12 7v-4z' fill='%2396add0'/></svg>">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
@@ -51,8 +58,9 @@
 </header>
 
 <div class="title" id="title">
-  <h1>España en miniatura</h1>
+  <h1>Espaniatura</h1>
   <p id="title-count"></p>
+  <button type="button" id="share-map"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>Compartir</button>
 </div>
 
 <nav class="tools" id="tools" aria-label="Moverse por el mapa">
@@ -85,6 +93,7 @@
   <div class="caption"><p id="viewer-name" aria-live="polite"></p><p id="viewer-sights"></p></div>
   <button type="button" id="viewer-prev" aria-label="Maqueta anterior"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
   <button type="button" id="viewer-next" aria-label="Maqueta siguiente"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
+  <button type="button" id="viewer-share" aria-label="Compartir"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></button>
   <button type="button" id="viewer-close" aria-label="Cerrar" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
 </dialog>
 

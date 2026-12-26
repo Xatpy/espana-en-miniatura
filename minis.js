@@ -31,7 +31,7 @@ export function createMinis(map, cities, { onReserve, badge = () => null }) {
   };
   const items = cities.map(make); // most populated first
   const byIne = new Map(items.map((m) => [m.c.ine, m]));
-  let lot = null, selected = null, hovered = null, screen = 1, least = 50;
+  let lot = null, selected = null, hovered = null, away = null, screen = 1, least = 50;
   let W = 0, H = 0, dpr = 1, view = "", sizedAt = NaN, shown = [], dots = [], labels = [];
 
   // Distance between two cities in world widths; a miniature needs less height than width.
@@ -156,6 +156,7 @@ export function createMinis(map, cities, { onReserve, badge = () => null }) {
     shown.sort((a, b) => a.py - b.py); // the southern one stands in front
     ctx.imageSmoothingQuality = "medium";
     for (const m of shown) {
+      if (m === away) continue; // it is flying in the viewer
       const up = m === hovered ? 1 : 0;
       if (m.lift !== up) { m.lift = still.matches ? up : clamp(m.lift + (up ? dt : -dt) / 140, 0, 1); busy ||= m.lift !== up; }
       const pic = best(m, m.w);
@@ -226,6 +227,15 @@ export function createMinis(map, cities, { onReserve, badge = () => null }) {
       if (m === hovered) return;
       hovered = m;
       redraw();
+    },
+    /** Takes a miniature off the map while the viewer shows it; null puts it back. */
+    lift(c) { away = c ? byIne.get(c.ine) : null; draw(); },
+    /** Where the picture of this city is on the page right now, or null if it is out of sight. */
+    rectOf(c) {
+      const m = byIne.get(c.ine), z = map.getZoom(), p = map.project([c.lon, c.lat]);
+      if ((z < m.from && c !== selected) || p.x < 0 || p.y < 0 || p.x > W || p.y > H) return null;
+      const w = width(m, z, items);
+      return { x: p.x - w / 2, y: p.y - w * TOP, width: w };
     },
     /** Zoom at which this city is at least `size` px wide, whatever stands around it. */
     zoomFor(c, size) {

@@ -183,13 +183,17 @@ function nearest(c) { // the three closest miniatures and their distance in a st
 }
 const step = (c, by) => ready[(ready.indexOf(c) + by + ready.length) % ready.length];
 
-const FLIGHT = { speed: 2.2, curve: 1.3, maxDuration: 1900 };
+// Longer trips take longer, up to two seconds. (MapLibre own `maxDuration` jumps instead of hurrying.)
+function flight(center, zoom) {
+  const from = map.getCenter(), km = from.distanceTo(maplibregl.LngLat.convert(center)) / 1000;
+  return { curve: 1.3, duration: Math.min(2000, 750 + 130 * Math.abs(zoom - map.getZoom()) + 1.1 * km) };
+}
 // Puts the city in the middle of the free room, close enough to enjoy its miniature.
 function focusOn(c, animate = true) {
   const padding = freeRoom();
   const size = Math.min(420, (innerWidth - padding.left - padding.right) * 0.8, (innerHeight - padding.top - padding.bottom) * 0.95);
   const view = { center: [c.lon, c.lat], zoom: c.ready ? minis.zoomFor(c, size) : 9.6, padding };
-  if (animate) map.flyTo({ ...view, ...FLIGHT }); else map.jumpTo(view);
+  if (animate) map.flyTo({ ...view, ...flight(view.center, view.zoom) }); else map.jumpTo(view);
 }
 
 const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -223,7 +227,7 @@ function select(c, { fly = true, push = true } = {}) {
   panel.scrollTop = 0;
   document.body.classList.add("has-panel");
   minis.select(c);
-  document.title = `${c.name} · España en miniatura`;
+  document.title = `${c.name} · Espaniatura`;
   if (push && location.hash !== slug(c)) history.pushState(null, "", slug(c));
   if (fly) focusOn(c);
 }
@@ -234,7 +238,7 @@ function deselect({ push = true } = {}) {
   minis.select(null);
   $("panel").hidden = true;
   document.body.classList.remove("has-panel");
-  document.title = "España en miniatura";
+  document.title = "Espaniatura";
   if (push && location.hash) history.pushState(null, "", location.pathname + location.search);
 }
 
@@ -242,7 +246,8 @@ function goTo(bounds, animate = true) {
   deselect();
   place = bounds;
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
-  map.fitBounds(bounds, { padding: framing(freeRoom()), ...FLIGHT, animate });
+  const view = map.cameraForBounds(bounds, { padding: framing(freeRoom()) });
+  if (animate) map.flyTo({ ...view, ...flight(view.center, view.zoom) }); else map.jumpTo(view);
 }
 // Turning the phone or resizing the window keeps in view what was being looked at.
 let moved = false;
@@ -270,11 +275,15 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $("toast").classList.remove("on"), 2200);
 }
+// Each city with a miniature has a page of its own, because link previews ignore what follows the #.
 async function share(c) {
-  const url = location.href.split(/[?#]/)[0] + slug(c);
-  if (touch.matches && navigator.share) { navigator.share({ title: `${c.name} en miniatura`, url }).catch(() => {}); return; }
+  const here = location.href.split(/[?#]/)[0];
+  const url = !c ? here : c.ready ? new URL(`${fold(c.label).replace(/ /g, "-")}/`, here).href : here + slug(c);
+  const text = c ? `${c.label} en miniatura` : "España convertida en maquetas. ¿Está tu ciudad?";
+  if (touch.matches && navigator.share) { navigator.share({ title: c ? text : "Espaniatura", text, url }).catch(() => {}); return; }
   try { await navigator.clipboard.writeText(url); toast("Enlace copiado"); } catch { prompt("Copia el enlace:", url); }
 }
+$("share-map").onclick = () => share();
 
 $("panel").addEventListener("click", (e) => {
   const b = e.target.closest("button");
@@ -304,27 +313,100 @@ onSwipe($("panel"), (way) => {
 }, () => narrow.matches && $("panel").scrollTop === 0);
 
 // --- Viewer: one miniature, as large as the screen allows ---------------------------
-let viewed = null;
-function openViewer(c) {
+// It takes off from its place on the map and lands there again when closed.
+const viewer = $("viewer"), photo = $("viewer-img");
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let viewed = null, closing = false, flights = [];
+
+function fillViewer(c) { // puts the city in the viewer; done when there is a picture to look at
   viewed = c;
-  const img = $("viewer-img"), big = new Image();
-  img.src = `img/m/${c.ine}.webp`; // usually loaded already
-  img.alt = `Maqueta de ${c.name}: ${c.sights.join(", ")}`;
-  big.src = `img/l/${c.ine}.webp`;
-  big.decode().then(() => { if (viewed === c) img.src = big.src; }, () => {});
+  photo.src = `img/m/${c.ine}.webp`; // usually loaded already
+  photo.alt = `Maqueta de ${c.name}: ${c.sights.join(", ")}`;
   $("viewer-name").textContent = models[c.ine] ? `${c.name} (${ENGINE[models[c.ine][0]]})` : c.name;
   $("viewer-sights").textContent = new Intl.ListFormat("es").format(c.sights);
-  if (!$("viewer").open) $("viewer").showModal();
   for (const by of [1, -1]) new Image().src = `img/m/${step(c, by).ine}.webp`;
+  return Promise.race([photo.decode().catch(() => {}), new Promise((r) => setTimeout(r, 500))]);
 }
-const turn = (by) => openViewer(step(viewed, by));
+function sharpen(c) { // the large picture, once nothing moves
+  const big = new Image();
+  big.src = `img/l/${c.ine}.webp`;
+  big.decode().then(() => { if (viewed === c && !closing) photo.src = big.src; }, () => {});
+}
+function play(el, frames, options) {
+  const a = el.animate(frames, { fill: "both", ...options, ...(calm.matches ? { duration: 120, delay: 0 } : {}) });
+  flights.push(a);
+  return a.finished.catch(() => {});
+}
+function stopFlights() { flights.forEach((a) => a.cancel()); flights = []; }
+
+// Transform that lays the picture of the viewer exactly over its miniature on the map.
+function onTheMap(c) {
+  const from = calm.matches ? null : minis.rectOf(c);
+  if (!from) return { transform: calm.matches ? "none" : "scale(.86)", transformOrigin: "50% 50%", opacity: 0 };
+  const css = getComputedStyle(photo), left = parseFloat(css.paddingLeft), top = parseFloat(css.paddingTop);
+  const w = photo.clientWidth - left * 2, h = photo.clientHeight - top, shown = Math.min(w, (h * 1024) / 860); // object-fit: contain
+  const x = left + (w - shown) / 2, y = top + (h - (shown * 860) / 1024) / 2, k = from.width / shown, at = box(viewer);
+  return { transform: `translate(${from.x - at.left - photo.offsetLeft - x * k}px, ${from.y - at.top - photo.offsetTop - y * k}px) scale(${k})`, transformOrigin: "0 0", opacity: 1 };
+}
+const SEA = ["rgb(26 102 210 / 0)", "rgb(26 102 210 / 1)"]; // --blue
+const around = () => [viewer.querySelector(".caption"), ...viewer.querySelectorAll("button")];
+
+async function openViewer(c) {
+  if (viewer.open) return;
+  stopFlights();
+  closing = false;
+  viewer.classList.add("waiting"); // nothing to see until the picture is ready
+  viewer.showModal();
+  await fillViewer(c);
+  if (!viewer.open || viewed !== c || closing) return;
+  const start = onTheMap(c);
+  viewer.classList.remove("waiting");
+  minis.lift(c);
+  play(viewer, { backgroundColor: SEA }, { duration: 380, easing: "ease-out" });
+  for (const el of around()) play(el, [{ opacity: 0, translate: "0 14px" }, { opacity: 1, translate: "0 0" }], { duration: 300, delay: 260, easing: "ease-out" });
+  await play(photo, [start, { transform: "none", transformOrigin: start.transformOrigin, opacity: 1 }], { duration: 620, easing: "cubic-bezier(.3, 1.12, .4, 1)" });
+  if (viewed === c && !closing) sharpen(c);
+}
+
+async function closeViewer() {
+  if (!viewer.open || closing) return;
+  closing = true;
+  const c = viewed;
+  if (c !== selected) { select(c, { fly: false }); focusOn(c, false); } // the sea hides the jump
+  stopFlights();
+  viewer.classList.remove("waiting");
+  minis.lift(c);
+  for (const el of around()) play(el, { opacity: [1, 0] }, { duration: 120 });
+  play(viewer, { backgroundColor: [...SEA].reverse() }, { duration: 340, delay: 60, easing: "ease-in-out" });
+  await play(photo, [{ transform: "none", transformOrigin: onTheMap(c).transformOrigin, opacity: 1 }, onTheMap(c)], { duration: 420, easing: "cubic-bezier(.5, 0, .2, 1)" });
+  minis.lift(null);
+  viewer.close();
+  stopFlights();
+  viewed = null;
+}
+
+async function turn(by) {
+  if (closing || !viewed) return;
+  const c = step(viewed, by), side = (n) => (calm.matches ? "0 0" : `${n * 22}vw 0`);
+  stopFlights();
+  viewed = c;
+  await play(photo, [{ translate: "0 0", opacity: 1 }, { translate: side(-by), opacity: 0 }], { duration: 130, easing: "ease-in" });
+  if (viewed !== c || closing) return;
+  await fillViewer(c);
+  if (viewed !== c || closing) return;
+  stopFlights();
+  await play(photo, [{ translate: side(by), opacity: 0 }, { translate: "0 0", opacity: 1 }], { duration: 320, easing: "cubic-bezier(.2, .8, .3, 1)" });
+  if (viewed === c && !closing) sharpen(c);
+}
 $("viewer-prev").onclick = () => turn(-1);
 $("viewer-next").onclick = () => turn(1);
-$("viewer-close").onclick = () => $("viewer").close();
-$("viewer").onclick = (e) => { if (e.target === $("viewer")) $("viewer").close(); };
-$("viewer").onkeydown = (e) => { if (e.key === "ArrowLeft") turn(-1); if (e.key === "ArrowRight") turn(1); };
-$("viewer").onclose = () => { if (viewed && viewed !== selected && !$("gallery").open) select(viewed); viewed = null; };
-onSwipe($("viewer"), (way) => { if (way === "down") $("viewer").close(); else turn(way === "left" ? 1 : -1); });
+$("viewer-share").onclick = () => { if (viewed) share(viewed); };
+$("viewer-close").onclick = closeViewer;
+viewer.onclick = (e) => { if (e.target === viewer) closeViewer(); };
+viewer.onkeydown = (e) => { if (e.key === "ArrowLeft") turn(-1); if (e.key === "ArrowRight") turn(1); if (e.key === "Escape") { e.preventDefault(); closeViewer(); } };
+viewer.oncancel = (e) => { e.preventDefault(); closeViewer(); };
+viewer.onclose = () => { minis.lift(null); }; // also if the browser closes it on its own
+onSwipe(viewer, (way) => { if (way === "down") closeViewer(); else turn(way === "left" ? 1 : -1); });
 
 // --- Gallery: every miniature, by region --------------------------------------------
 const inRegion = (r) => ready.filter((c) => !r || (r.startsWith("modelo:") ? models[c.ine]?.[0] === r.slice(7) : regionOf(c) === r));
