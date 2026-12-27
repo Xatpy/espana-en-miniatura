@@ -30,7 +30,7 @@ const REGIONS = { "Andalucía": "04 11 14 18 21 23 29 41", "Aragón": "22 44 50"
 const regionOf = (c) => Object.keys(REGIONS).find((r) => REGIONS[r].includes(c.ine.slice(0, 2)));
 
 // What people call them; the full name shows once the city is selected.
-const SHORT = { "Las Palmas de Gran Canaria": "Las Palmas", "Santa Cruz de Tenerife": "Santa Cruz", "Santiago de Compostela": "Santiago", "Jerez de la Frontera": "Jerez", "Castellón de la Plana": "Castellón", "L'Hospitalet de Llobregat": "L'Hospitalet", "Talavera de la Reina": "Talavera" };
+const SHORT = { "Conil de la Frontera": "Conil", "Las Palmas de Gran Canaria": "Las Palmas", "Santa Cruz de Tenerife": "Santa Cruz", "Santiago de Compostela": "Santiago", "Jerez de la Frontera": "Jerez", "Castellón de la Plana": "Castellón", "L'Hospitalet de Llobregat": "L'Hospitalet", "Talavera de la Reina": "Talavera" };
 const last = (c) => (c.wiki.replace(/_/g, " ").replace(/ \(.*\)$/, "")); // usual name, from Wikipedia
 function city([ine, name, prov, pop, lat, lon, wiki, rank, sights]) {
   const c = { ine, name, label: name, prov: raw.provincias[prov], pop, lat, lon, wiki: wiki || name.replace(/ /g, "_"), rank, sights, ready: !!sights };
