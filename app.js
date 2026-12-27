@@ -29,11 +29,14 @@ try {
 const REGIONS = { "Andalucía": "04 11 14 18 21 23 29 41", "Aragón": "22 44 50", "Asturias": "33", "Illes Balears": "07", "Canarias": "35 38", "Cantabria": "39", "Castilla-La Mancha": "02 13 16 19 45", "Castilla y León": "05 09 24 34 37 40 42 47 49", "Catalunya": "08 17 25 43", "Ceuta": "51", "Comunitat Valenciana": "03 12 46", "Extremadura": "06 10", "Galicia": "15 27 32 36", "La Rioja": "26", "Madrid": "28", "Melilla": "52", "Murcia": "30", "Navarra": "31", "País Vasco": "01 20 48" };
 const regionOf = (c) => Object.keys(REGIONS).find((r) => REGIONS[r].includes(c.ine.slice(0, 2)));
 
+// What people call them; the full name shows once the city is selected.
+const SHORT = { "Las Palmas de Gran Canaria": "Las Palmas", "Santa Cruz de Tenerife": "Santa Cruz", "Santiago de Compostela": "Santiago", "Jerez de la Frontera": "Jerez", "Castellón de la Plana": "Castellón", "L'Hospitalet de Llobregat": "L'Hospitalet", "Talavera de la Reina": "Talavera" };
 const last = (c) => (c.wiki.replace(/_/g, " ").replace(/ \(.*\)$/, "")); // usual name, from Wikipedia
 function city([ine, name, prov, pop, lat, lon, wiki, rank, sights]) {
   const c = { ine, name, label: name, prov: raw.provincias[prov], pop, lat, lon, wiki: wiki || name.replace(/ /g, "_"), rank, sights, ready: !!sights };
   // Double official names get the short, usual one on the map; the panel shows the full name.
   if (name.includes("/")) c.label = name.split("/").find((part) => fold(part) === fold(last(c))) ?? name;
+  c.short = SHORT[c.label] ?? c.label;
   return c;
 }
 const keysOf = (c) => (c.keys ??= [...new Set([fold(c.name), ...c.name.split("/").map(fold), fold(last(c))])]);
@@ -103,11 +106,19 @@ function freeRoom() {
   return { top: side ? tools.bottom : Math.max(top.bottom, tools.bottom), bottom: side ? 66 : panel ? 24 : innerHeight - box($("title")).top, left: side ? (panel ?? top).right * (panel ? 1 : 0.92) : 0, right: 0 };
 }
 const framing = (room) => ({ top: room.top + 18, bottom: room.bottom + 18, left: room.left + 14, right: room.right + 14 });
+// The whole of Spain sits a little high on tall phones; the Canary Islands use the sea the title leaves free.
+function framingOf(bounds) {
+  const tools = box($("tools"));
+  if (bounds === CANARIAS) return narrow.matches ? framing({ top: tools.bottom, bottom: innerHeight - box($("strip")).top, left: 0, right: 0 }) : { top: tools.bottom + 24, bottom: 48, left: 72, right: 72 };
+  const room = framing(freeRoom());
+  if (narrow.matches && innerHeight > 700) room.bottom += 48;
+  return room;
+}
 
 let map;
 try {
   map = new maplibregl.Map({
-    container: "map", style, bounds: HOME, fitBoundsOptions: { padding: framing(freeRoom()) },
+    container: "map", style, bounds: HOME, fitBoundsOptions: { padding: framingOf(HOME) },
     minZoom: 3.5, maxZoom: 13, maxBounds: [[-30, 20], [16, 50]], dragRotate: false, pitchWithRotate: false, touchPitch: false,
     attributionControl: false, renderWorldCopies: false, fadeDuration: 120, pixelRatio: Math.min(devicePixelRatio || 1, 2),
     locale: { "NavigationControl.ZoomIn": "Acercar", "NavigationControl.ZoomOut": "Alejar", "AttributionControl.ToggleAttribution": "Créditos" },
@@ -206,16 +217,16 @@ function select(c, { fly = true, push = true } = {}) {
   const panel = $("panel");
   panel.innerHTML = `
     <div class="panel-bar">
-      <span>${c.ready ? `${fmt.format(c.rank)}.º más poblado` : "Sin maqueta todavía"}</span>
       ${c.ready ? `<button type="button" data-step="-1" aria-label="Anterior: ${esc(step(c, -1).name)}">${icon("left")}</button>
       <button type="button" data-step="1" aria-label="Siguiente: ${esc(step(c, 1).name)}">${icon("right")}</button>` : ""}
+      <span>${c.ready ? "" : "Sin maqueta todavía"}</span>
       <button type="button" class="close" aria-label="Cerrar ficha">${icon("close")}</button>
     </div>
     <div class="sign${c.ready ? "" : " plain"}"><h2>${esc(c.name)}</h2>${where(c) ? `<p>${where(c)}</p>` : ""}</div>
-    <p class="people"><b>${fmt.format(c.pop)}</b> habitantes</p>
+    <p class="people"><b>${fmt.format(c.pop)}</b> habitantes, ${fmt.format(c.rank)}.º de España</p>
     ${c.ready
-      ? (c.sights.length ? `<p class="sights">Busca en la maqueta: ${esc(new Intl.ListFormat("es").format(c.sights))}.</p>` : "")
-      : `<p class="sights">Las maquetas se construyen de más a menos habitantes. A ${esc(c.name)} le toca el turno ${fmt.format(c.rank)}.</p>`}
+      ? (c.sights.length ? `<p class="sights">${esc(new Intl.ListFormat("es").format(c.sights))}.</p>` : "")
+      : `<p class="sights">Las maquetas se hacen por orden de población.</p>`}
     ${models[c.ine] ? `<p class="model"><b style="background:${ENGINE_COLOR[models[c.ine][0]]}">${ENGINE[models[c.ine][0]]}</b> ${esc(modelText(c))}</p>` : ""}
     <div class="panel-actions">
       ${c.ready ? `<button type="button" class="open">Ver en grande</button>` : ""}
@@ -246,7 +257,7 @@ function goTo(bounds, animate = true) {
   deselect();
   place = bounds;
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
-  const view = map.cameraForBounds(bounds, { padding: framing(freeRoom()) });
+  const view = map.cameraForBounds(bounds, { padding: framingOf(bounds) });
   if (animate) map.flyTo({ ...view, ...flight(view.center, view.zoom) }); else map.jumpTo(view);
 }
 // Turning the phone or resizing the window keeps in view what was being looked at.
@@ -258,6 +269,7 @@ map.on("resize", () => {
 });
 map.on("moveend", () => {
   const west = map.getCenter().lng < -12.5;
+  if (west !== ($("canarias").getAttribute("aria-pressed") === "true")) fillStrip(west);
   $("home").setAttribute("aria-pressed", !west);
   $("canarias").setAttribute("aria-pressed", west);
 });
@@ -442,7 +454,7 @@ const modelText = (c) => { const [, image, agent, day] = models[c.ine]; return `
 // --- Pointer on the map -------------------------------------------------------------
 const pendingAt = (point) => (loaded ? byIne.get(map.queryRenderedFeatures(point, { layers: ["pending"] })[0]?.properties.ine) : null);
 map.on("click", (e) => {
-  const c = minis.cityAt(e.point, touch.matches ? 20 : 10) ?? pendingAt(e.point);
+  const c = minis.cityAt(e.point, touch.matches ? 22 : 10) ?? pendingAt(e.point);
   if (!c) return;
   if (c === selected && c.ready) openViewer(c); else select(c);
 });
@@ -462,8 +474,13 @@ map.on("mousemove", (e) => { // at most once per frame
 map.on("mouseout", () => minis.hover(null));
 map.on("movestart", () => minis.hover(null));
 
-$("title-count").textContent = `${ready.length} ciudades convertidas en maquetas`;
-$("strip-list").innerHTML = ready.slice(0, 40).map((c) => `<li><button type="button" data-ine="${c.ine}">${thumb(c)}<span>${esc(c.label)}</span></button></li>`).join("");
+$("title-count").textContent = `${ready.length} ciudades en miniatura`;
+function fillStrip(islands) { // the most populated first, or the Canary Islands when they are on screen
+  const here = (c) => regionOf(c) === "Canarias";
+  $("strip-list").innerHTML = (islands ? [...ready.filter(here), ...ready.filter((c) => !here(c))] : ready).slice(0, 40).map((c) => `<li><button type="button" data-ine="${c.ine}">${thumb(c)}<span>${esc(c.short)}</span></button></li>`).join("");
+  $("strip-list").scrollLeft = 0;
+}
+fillStrip(false);
 $("strip-list").onclick = (e) => { const b = e.target.closest("button"); if (b) select(byIne.get(b.dataset.ine)); };
 $("home").onclick = () => goTo(HOME);
 $("canarias").onclick = () => goTo(CANARIAS);
@@ -497,9 +514,9 @@ function render() {
   const q = fold(input.value), past = q ? [] : recent();
   hits = q ? find(q) : past.length ? past : ready.slice(0, 6);
   $("q-clear").hidden = !input.value;
-  list.innerHTML = (q ? "" : `<li class="head" role="presentation">${past.length ? "Lo último que has buscado" : "Las más pobladas"}</li>`)
-    + (hits.map((c, i) => `<li id="r${i}" role="option" aria-selected="false">${c.ready ? `<img src="img/s/${c.ine}.webp" alt="" width="320" height="269">` : `<span class="lot"></span>`}<span><b>${esc(c.name)}</b><small>${esc(c.prov)}${c.ready ? "" : ", sin maqueta aún"}</small></span></li>`).join("")
-    || `<li class="none">${cities === ready ? "Cargando los pueblos…" : "Ningún municipio se llama así."}</li>`);
+  list.innerHTML = (q ? "" : `<li class="head" role="presentation">${past.length ? "Búsquedas recientes" : "Las más pobladas"}</li>`)
+    + (hits.map((c, i) => `<li id="r${i}" role="option" aria-selected="false">${c.ready ? `<img src="img/s/${c.ine}.webp" alt="" width="320" height="269">` : `<span class="lot"></span>`}<span><b>${esc(c.name)}</b><small>${esc(c.prov === c.name ? regionOf(c) : c.prov)}${c.ready ? "" : ", sin maqueta"}</small></span></li>`).join("")
+    || `<li class="none">${cities === ready ? "Cargando los pueblos…" : "No hay resultados."}</li>`);
   show(true);
   mark(q && hits.length ? 0 : -1);
 }

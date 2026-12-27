@@ -112,7 +112,7 @@ export function createMinis(map, cities, { onReserve, badge = () => null }) {
     if (m.tag?.key === key) return m.tag;
     const font = `700 ${size}px ${FONT}`;
     pen.font = font;
-    const pad = chosen ? 13 : back ? 7 : 5, w = Math.ceil(pen.measureText(m.c.label).width) + pad * 2, h = Math.ceil(size * (chosen ? 1.75 : 1.25)) + 4, mid = h / 2 + size * 0.09;
+    const text = chosen ? m.c.label : m.c.short, pad = chosen ? 13 : back ? 7 : 4, w = Math.ceil(pen.measureText(text).width) + pad * 2, h = Math.ceil(size * (chosen ? 1.75 : 1.25)) + 4, mid = h / 2 + size * 0.09;
     const c = m.tag?.pic ?? document.createElement("canvas"), g = c.getContext("2d");
     c.width = w * dpr; c.height = h * dpr;
     g.scale(dpr, dpr);
@@ -121,7 +121,7 @@ export function createMinis(map, cities, { onReserve, badge = () => null }) {
     if (chosen) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.roundRect(3, 3, w - 6, h - 6, 4.5); g.stroke(); } // a road sign
     if (!back) { g.fillStyle = "rgb(255 255 255 / .92)"; g.beginPath(); g.roundRect(0, 1, w, h - 2, 5); g.fill(); /* melts into the land, a clean tag on the sea */ }
     g.fillStyle = back ? "#fff" : INK;
-    g.fillText(m.c.label, pad, mid);
+    g.fillText(text, pad, mid);
     return (m.tag = { key, pic: c, w, h });
   }
 
@@ -174,8 +174,8 @@ export function createMinis(map, cities, { onReserve, badge = () => null }) {
     const taken = [];
     labels = [];
     for (const m of order) {
-      const t = tag(m, Math.round(clamp(8.5 + m.w / 19, 12, 21)), m.c === selected), x = m.px > 0 && m.px < W ? clamp(m.px - t.w / 2, 4, Math.max(4, W - t.w - 4)) : m.px - t.w / 2, y = m.py + m.w * 0.3 - (m.c === selected ? 0 : 2);
-      const box = [x, y + 2, x + t.w, y + t.h - 2];
+      const t = tag(m, Math.round(clamp(8.5 + m.w / 19, 13, 21)), m.c === selected), x = m.px > 0 && m.px < W ? clamp(m.px - t.w / 2, 4, Math.max(4, W - t.w - 4)) : m.px - t.w / 2, y = m.py + m.w * 0.3 - (m.c === selected ? 0 : 2);
+      const box = [x - 2, y, x + t.w + 2, y + t.h]; // names never touch each other
       const hits = (b) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3];
       const free = m.c === selected || m === hovered || !(taken.some(hits) || shown.some((q) => q.c.pop > m.c.pop && hits([q.px - q.w * 0.28, q.py - q.w * 0.12, q.px + q.w * 0.28, q.py + q.w * 0.12])));
       const ink = free ? 1 : 0;
