@@ -474,7 +474,6 @@ map.on("mousemove", (e) => { // at most once per frame
 map.on("mouseout", () => minis.hover(null));
 map.on("movestart", () => minis.hover(null));
 
-$("title-count").textContent = `${ready.length} ciudades en miniatura`;
 function fillStrip(islands) { // the most populated first, or the Canary Islands when they are on screen
   const here = (c) => regionOf(c) === "Canarias";
   $("strip-list").innerHTML = (islands ? [...ready.filter(here), ...ready.filter((c) => !here(c))] : ready).slice(0, 40).map((c) => `<li><button type="button" data-ine="${c.ine}">${thumb(c)}<span>${esc(c.short)}</span></button></li>`).join("");
