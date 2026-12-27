@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
 <title>Espaniatura</title>
 <meta name="description" content="Explora los municipios de España convertidos en maquetas.">
 <meta name="theme-color" content="#1a66d2">
@@ -26,14 +26,14 @@
 <link rel="apple-touch-icon" href="icono.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231a66d2'/><path d='M16 7 28 14 16 21 4 14z' fill='%23fff'/><path d='M4 14v4l12 7v-4z' fill='%23c3d3e8'/><path d='M28 14v4l-12 7v-4z' fill='%2396add0'/></svg>">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=5c5c6111">
 <link rel="preload" href="fonts/overpass-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="data/maquetas.json" as="fetch" crossorigin>
 <link rel="preload" href="data/espana.json" as="fetch" crossorigin>
 <link rel="modulepreload" href="vendor/maplibre-gl.mjs">
-<link rel="modulepreload" href="minis.js">
+<link rel="modulepreload" href="minis.js?v=08debc34">
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=dec746c2"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -94,6 +94,20 @@
   <button type="button" id="viewer-next" aria-label="Maqueta siguiente"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
   <button type="button" id="viewer-share" aria-label="Compartir"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg></button>
   <button type="button" id="viewer-close" aria-label="Cerrar" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+</dialog>
+
+<dialog id="sharer" class="drawing" aria-labelledby="s-title">
+  <div class="card"><img id="s-card" alt="" width="1080" height="1350"></div>
+  <div class="ways">
+    <h2 id="s-title"></h2>
+    <button type="button" id="s-send" class="main"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>Enviar tarjeta</button>
+    <button type="button" id="s-copy" class="main">Copiar imagen</button>
+    <button type="button" id="s-save">Descargar imagen</button>
+    <div class="link"><input id="s-url" type="text" readonly aria-label="Enlace"><button type="button" id="s-link">Copiar enlace</button></div>
+    <div class="nets"><a id="s-whatsapp" target="_blank" rel="noopener">WhatsApp</a><a id="s-x" target="_blank" rel="noopener">X</a></div>
+    <p id="s-said" role="status"></p>
+  </div>
+  <button type="button" id="s-close" aria-label="Cerrar" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
 </dialog>
 
 <p id="toast" role="status"></p>

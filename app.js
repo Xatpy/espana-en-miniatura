@@ -1,5 +1,5 @@
 import * as maplibregl from "./vendor/maplibre-gl.mjs";
-import { createMinis } from "./minis.js";
+import { createMinis } from "./minis.js?v=08debc34";
 
 const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
@@ -287,14 +287,123 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $("toast").classList.remove("on"), 2200);
 }
+// --- Sharing: a card with the picture, and the link ----------------------------------
 // Each city with a miniature has a page of its own, because link previews ignore what follows the #.
+const sharer = $("sharer"), W = 1080, H = 1350;
+let sharing = null; // { c, url, text, file } of the open card
+
+const picture = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
+function wrap(g, text, size, width) { // lines of the name at that size, or null if a word does not fit
+  g.font = `800 ${size}px Overpass`;
+  const lines = [];
+  for (const word of text.split(" ")) {
+    const longer = lines.length ? `${lines.at(-1)} ${word}` : word;
+    if (lines.length && g.measureText(longer).width <= width) lines[lines.length - 1] = longer; else lines.push(word);
+    if (g.measureText(lines.at(-1)).width > width) return null;
+  }
+  return lines;
+}
+async function drawCard(c) {
+  const [img] = await Promise.all([picture(c ? `img/l/${c.ine}.webp` : "compartir.jpg"), document.fonts.load("800 100px Overpass"), document.fonts.load("600 40px Overpass")]);
+  const canvas = Object.assign(document.createElement("canvas"), { width: W, height: H }), g = canvas.getContext("2d");
+  g.fillStyle = COLOR.backdrop; g.fillRect(0, 0, W, H);
+  g.fillStyle = g.strokeStyle = "#fff"; g.textBaseline = "alphabetic";
+  let y = 0;
+  if (c) {
+    let size = 190, lines;
+    do lines = wrap(g, c.label, size, 900); while ((!lines || lines.length > 3 || lines.length * size * 0.94 > 350) && (size -= 4) > 50);
+    g.letterSpacing = `${-0.03 * size}px`;
+    y = 84;
+    for (const line of lines ?? [c.label]) { y += size * 0.94; g.fillText(line, 84, y - size * 0.1, 912); }
+    g.letterSpacing = "0px";
+    g.font = "600 42px Overpass";
+    g.fillText([c.prov, regionOf(c)].find((t) => t && t !== c.label && t !== c.name) ?? "España", 88, y + 48);
+    const w = 1010, h = (w * img.naturalHeight) / img.naturalWidth;
+    g.drawImage(img, (W - w) / 2, 1196 - h, w, h);
+  } else {
+    g.font = "800 172px Overpass"; g.letterSpacing = "-6px"; g.fillText("Espaniatura", 78, 250, 924); g.letterSpacing = "0px";
+    g.font = "600 46px Overpass"; g.fillText("España convertida en maquetas", 86, 330);
+    g.drawImage(img, 365, 0, 835, 630, 50, 420, 980, 739); // the map, without the title at its left
+    g.save(); g.fillStyle = COLOR.backdrop; g.fillRect(50, 930, 76, 116); g.restore(); // its last letters
+  }
+  g.font = "800 46px Overpass"; if (c) g.fillText("Espaniatura", 84, 1276);
+  g.font = "600 34px Overpass"; g.textAlign = c ? "right" : "left"; g.fillText("chapiware.com/espaniatura", c ? W - 84 : 84, 1274);
+  g.lineWidth = 7; g.beginPath(); g.roundRect(30, 30, W - 60, H - 60, 44); g.stroke(); // the rim of a road sign
+  return canvas;
+}
+const toBlob = (canvas, type) => new Promise((done, no) => canvas.toBlob((b) => (b ? done(b) : no(new Error("no image"))), type, 0.92));
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* older browsers, or no permission */ }
+  const t = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
+  t.style.cssText = "position:fixed;top:0;opacity:0";
+  (sharer.open ? sharer : document.body).append(t);
+  t.select();
+  const ok = document.execCommand("copy");
+  t.remove();
+  return ok;
+}
+let saidTimer;
+function say(text) { // inside the dialog: anything outside is hidden behind it
+  $("s-said").textContent = text;
+  clearTimeout(saidTimer);
+  saidTimer = setTimeout(() => { $("s-said").textContent = ""; }, 4000);
+}
+
 async function share(c) {
-  const here = location.href.split(/[?#]/)[0];
+  const here = location.href.split(/[?#]/)[0].replace(/index\.html$/, "");
   const url = !c ? here : c.ready ? new URL(`${fold(c.label).replace(/ /g, "-")}/`, here).href : here + slug(c);
   const text = c ? `${c.label} en miniatura` : "España convertida en maquetas. ¿Está tu ciudad?";
-  if (touch.matches && navigator.share) { navigator.share({ title: c ? text : "Espaniatura", text, url }).catch(() => {}); return; }
-  try { await navigator.clipboard.writeText(url); toast("Enlace copiado"); } catch { prompt("Copia el enlace:", url); }
+  if (c && !c.ready) { // no picture to show yet
+    if (touch.matches && navigator.share) navigator.share({ title: c.label, url }).catch(() => {});
+    else if (await copy(url)) toast("Enlace copiado"); else prompt("Copia el enlace:", url);
+    return;
+  }
+  const now = sharing = { c, url, text };
+  $("s-title").textContent = c ? `Comparte ${c.label}` : "Comparte Espaniatura";
+  $("s-url").value = url.replace(/^https?:\/\/(www\.)?/, "");
+  $("s-whatsapp").href = `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`;
+  $("s-x").href = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
+  $("s-said").textContent = "";
+  $("s-card").removeAttribute("src");
+  $("s-card").alt = c ? `Tarjeta con la maqueta de ${c.name}` : "Tarjeta con el mapa de España";
+  sharer.classList.add("drawing");
+  const send = touch.matches && !!navigator.share;
+  $("s-send").hidden = !send;
+  $("s-copy").hidden = send || !window.ClipboardItem || !navigator.clipboard?.write;
+  for (const id of ["s-send", "s-copy", "s-save"]) $(id).disabled = true;
+  sharer.showModal();
+  try {
+    const canvas = await drawCard(c), blob = await toBlob(canvas, "image/jpeg");
+    if (sharing !== now) return;
+    now.canvas = canvas;
+    now.file = new File([blob], `${c ? fold(c.label).replace(/ /g, "-") : "mapa"}-espaniatura.jpg`, { type: "image/jpeg" });
+    now.src = URL.createObjectURL(blob);
+    $("s-card").src = now.src;
+    for (const id of ["s-send", "s-copy", "s-save"]) $(id).disabled = false;
+  } catch {
+    if (sharing !== now) return;
+    $("s-send").disabled = false; // the link can still go
+    say("No se ha podido crear la imagen, pero el enlace sí funciona.");
+  }
+  sharer.classList.remove("drawing");
 }
+$("s-send").onclick = async () => {
+  const { file, text, url } = sharing;
+  // With a picture, many apps drop the separate address: it travels in the text.
+  const data = file && navigator.canShare?.({ files: [file] }) ? { files: [file], text: `${text}\n${url}` } : { title: text, text, url };
+  try { await navigator.share(data); } catch (e) { if (e.name !== "AbortError") say("No se ha podido abrir el menú. Guarda la imagen o copia el enlace."); }
+};
+$("s-copy").onclick = async () => {
+  try { await navigator.clipboard.write([new ClipboardItem({ "image/png": toBlob(sharing.canvas, "image/png") })]); say("Imagen copiada. Pégala donde quieras."); } // a promise: Safari wants the call at once
+  catch { say("Este navegador no deja copiar la imagen. Descárgala."); }
+};
+$("s-save").onclick = () => { Object.assign(document.createElement("a"), { href: sharing.src, download: sharing.file.name }).click(); say("Imagen descargada."); };
+$("s-link").onclick = async () => { if (await copy(sharing.url)) say("Enlace copiado."); else { $("s-url").select(); say("Copia el enlace seleccionado."); } };
+$("s-url").onfocus = () => $("s-url").select();
+$("s-close").onclick = () => sharer.close();
+sharer.onclick = (e) => { if (e.target === sharer) sharer.close(); };
+sharer.onclose = () => { const old = sharing?.src; sharing = null; if (old) setTimeout(() => URL.revokeObjectURL(old), 60000); };
 $("share-map").onclick = () => share();
 
 $("panel").addEventListener("click", (e) => {
@@ -496,10 +605,39 @@ const RECENT = "recientes";
 function recent() { try { return (JSON.parse(localStorage.getItem(RECENT)) ?? []).map((i) => byIne.get(i)).filter(Boolean); } catch { return []; } }
 function remember(c) { try { localStorage.setItem(RECENT, JSON.stringify([c, ...recent().filter((o) => o !== c)].slice(0, 5).map((o) => o.ine))); } catch { /* private window */ } }
 
+const LITTLE = new Set("de del la el los las y i".split(" "));
+const ABBREVIATED = { sta: "santa", sto: "santo", s: "san", vva: "villanueva" };
+// Letters that sound the same in Spanish, for misspelt names.
+const sound = (s) => s.replace(/ /g, "").replace(/ch/g, "#").replace(/h/g, "").replace(/#/g, "ch").replace(/ll/g, "y").replace(/v/g, "b").replace(/c(?=[ei])/g, "z").replace(/qu(?=[ei])|c(?!h)/g, "k").replace(/g(?=[ei])/g, "j").replace(/(.)\1/g, "$1");
+function typos(q, k, most) { // letters to change so that `k` starts with `q`; gives up after `most`
+  let row = Array.from({ length: k.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= q.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= k.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (q[i - 1] !== k[j - 1]));
+    row = next;
+    if (Math.min(...row) > most) return 9;
+  }
+  return Math.min(...row);
+}
 function find(q) {
-  const score = (c) => Math.min(...keysOf(c).map((k) => (k === q ? 0 : k.startsWith(q) ? 1 : ` ${k}`.includes(` ${q}`) ? 2 : k.includes(q) ? 3 : 9)));
+  const best = (score, top) => cities.map((c) => [score(c), c]).filter(([s]) => s < top).sort((a, b) => a[0] - b[0]).slice(0, 8).map(([, c]) => c);
   // `cities` is already sorted by population and sort() is stable.
-  return cities.map((c) => [score(c), c]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).slice(0, 8).map(([, c]) => c);
+  const all = q.split(" ").map((w, i, a) => (a.length > 1 && ABBREVIATED[w]) || w), some = all.filter((w) => !LITTLE.has(w)), words = some.length ? some : all;
+  const joined = q.replace(/ /g, "");
+  const found = best((c) => {
+    const s = Math.min(...keysOf(c).map((k) => (k === q ? 0 : k.startsWith(q) ? 1 : ` ${k}`.includes(` ${q}`) ? 2 : k.includes(q) ? 4 : 9)));
+    if (s < 3) return s;
+    // Any order, small words left out, province or region added: "santiago compostela", "palmera cordoba".
+    c.names ??= ` ${keysOf(c).join(" ")}`;
+    c.places ??= `${c.names} ${fold(`${c.prov} ${regionOf(c)}`)}`;
+    if (words.every((w) => c.names.includes(` ${w}`))) return 3;
+    if (s === 4) return 4;
+    if (words.every((w) => c.places.includes(` ${w}`))) return 5;
+    return joined.length > 3 && keysOf(c).some((k) => k.replace(/ /g, "").startsWith(joined)) ? 6 : 9;
+  }, 9);
+  if (found.length || cities === ready || joined.length < 4) return found;
+  const heard = sound(q), most = heard.length < 8 ? 1 : 2;
+  return best((c) => Math.min(...(c.sounds ??= keysOf(c).map(sound)).map((k) => typos(heard, k.slice(0, heard.length + most), most))), most + 1);
 }
 function mark(i) {
   active = i;
@@ -529,18 +667,23 @@ function choose(i) {
 }
 input.addEventListener("input", render);
 input.addEventListener("focus", render);
-input.addEventListener("blur", () => show(false));
+input.addEventListener("click", () => { if (list.hidden) render(); });
+// The list stays when only the keyboard goes away; it closes when something else is touched or gets the focus.
+input.addEventListener("blur", (e) => { if (e.relatedTarget && !$("top").contains(e.relatedTarget)) show(false); });
+document.addEventListener("pointerdown", (e) => { if (!list.hidden && !$("top").contains(e.target)) { show(false); input.blur(); } }, true);
+list.addEventListener("touchmove", () => input.blur(), { passive: true }); // reading the list: the keyboard is in the way
+visualViewport?.addEventListener("resize", () => list.style.setProperty("--seen", `${Math.round(visualViewport.height)}px`));
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter") choose(active);
-  else if (e.key === "Escape") { if (input.value) { clear(); render(); } else input.blur(); e.stopPropagation(); }
+  else if (e.key === "Escape") { if (input.value) { clear(); render(); } else { show(false); input.blur(); } e.stopPropagation(); }
   else if (hits.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
     mark((active + (e.key === "ArrowDown" ? 1 : active < 0 ? 0 : -1) + hits.length) % hits.length);
   }
 });
-$("q-clear").addEventListener("pointerdown", (e) => e.preventDefault());
+$("q-clear").addEventListener("mousedown", (e) => e.preventDefault());
 $("q-clear").onclick = () => { clear(); input.focus(); render(); };
-list.addEventListener("pointerdown", (e) => e.preventDefault()); // keep focus so blur does not close the list first
+list.addEventListener("mousedown", (e) => e.preventDefault()); // keep the focus in the box
 list.addEventListener("click", (e) => { const li = e.target.closest("li[id]"); if (li) choose(+li.id.slice(1)); });
 
 // "/" jumps to the search box, Escape closes the city.
@@ -555,9 +698,11 @@ async function route() {
   const ine = location.hash.split("/")[1];
   if (ine && !byIne.has(ine)) await everyone;
   const c = byIne.get(ine);
+  show(false);
   if (c) select(c, { push: false }); else deselect({ push: false });
 }
 addEventListener("popstate", route);
 if (location.hash) route();
+if (document.activeElement === input) render(); // typed before the map was ready
 
 window.app = { map, minis }; // for scripts/probar.py
