@@ -77,7 +77,7 @@ export function createMinis(map, cities, { onReserve, badge = () => null }) {
     if (m === lot || m.asked[tier]) return;
     m.asked[tier] = true;
     try {
-      const r = await fetch(`img/${tier}/${m.c.ine}.webp`, { priority });
+      const r = await fetch(`img/${tier}/${m.c.file}`, { priority });
       if (!r.ok) return; // stays asked: a missing picture is not requested again and again
       const pic = await createImageBitmap(await r.blob());
       if (tier === "s") m.born = performance.now();

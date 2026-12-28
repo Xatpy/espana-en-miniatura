@@ -1,5 +1,5 @@
 import * as maplibregl from "./vendor/maplibre-gl.mjs";
-import { createMinis } from "./minis.js?v=08debc34";
+import { createMinis } from "./minis.js?v=cd55fb2f";
 
 const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
@@ -32,8 +32,8 @@ const regionOf = (c) => Object.keys(REGIONS).find((r) => REGIONS[r].includes(c.i
 // What people call them; the full name shows once the city is selected.
 const SHORT = { "Conil de la Frontera": "Conil", "Las Palmas de Gran Canaria": "Las Palmas", "Santa Cruz de Tenerife": "Santa Cruz", "Santiago de Compostela": "Santiago", "Jerez de la Frontera": "Jerez", "Castellón de la Plana": "Castellón", "L'Hospitalet de Llobregat": "L'Hospitalet", "Talavera de la Reina": "Talavera" };
 const last = (c) => (c.wiki.replace(/_/g, " ").replace(/ \(.*\)$/, "")); // usual name, from Wikipedia
-function city([ine, name, prov, pop, lat, lon, wiki, rank, sights]) {
-  const c = { ine, name, label: name, prov: raw.provincias[prov], pop, lat, lon, wiki: wiki || name.replace(/ /g, "_"), rank, sights, ready: !!sights };
+function city([ine, name, prov, pop, lat, lon, wiki, rank, sights, made]) {
+  const c = { ine, name, label: name, prov: raw.provincias[prov], pop, lat, lon, wiki: wiki || name.replace(/ /g, "_"), rank, sights, ready: !!sights, file: `${ine}.webp${made ? `?v=${made}` : ""}` };
   // Double official names get the short, usual one on the map; the panel shows the full name.
   if (name.includes("/")) c.label = name.split("/").find((part) => fold(part) === fold(last(c))) ?? name;
   c.short = SHORT[c.label] ?? c.label;
@@ -180,7 +180,7 @@ const everyone = restFile.then((rows) => {
   if (!list.hidden) render();
 }).catch(() => fail("No se han podido cargar los pueblos sin maqueta. Las maquetas sí funcionan."));
 
-const thumb = (c) => `<img src="img/s/${c.ine}.webp" alt="" width="320" height="269" loading="lazy" decoding="async">`;
+const thumb = (c) => `<img src="img/s/${c.file}" alt="" width="320" height="269" loading="lazy" decoding="async">`;
 
 // --- Selecting a city ---------------------------------------------------------------
 let selected = null, place = HOME; // `place`: region on screen until the user moves the map
@@ -304,7 +304,7 @@ function wrap(g, text, size, width) { // lines of the name at that size, or null
   return lines;
 }
 async function drawCard(c) {
-  const [img] = await Promise.all([picture(c ? `img/l/${c.ine}.webp` : "compartir.jpg"), document.fonts.load("800 100px Overpass"), document.fonts.load("600 40px Overpass")]);
+  const [img] = await Promise.all([picture(c ? `img/l/${c.file}` : "compartir.jpg"), document.fonts.load("800 100px Overpass"), document.fonts.load("600 40px Overpass")]);
   const canvas = Object.assign(document.createElement("canvas"), { width: W, height: H }), g = canvas.getContext("2d");
   g.fillStyle = COLOR.backdrop; g.fillRect(0, 0, W, H);
   g.fillStyle = g.strokeStyle = "#fff"; g.textBaseline = "alphabetic";
@@ -441,16 +441,16 @@ let viewed = null, closing = false, flights = [];
 
 function fillViewer(c) { // puts the city in the viewer; done when there is a picture to look at
   viewed = c;
-  photo.src = `img/m/${c.ine}.webp`; // usually loaded already
+  photo.src = `img/m/${c.file}`; // usually loaded already
   photo.alt = `Maqueta de ${c.name}: ${c.sights.join(", ")}`;
   $("viewer-name").textContent = models[c.ine] ? `${c.name} (${ENGINE[models[c.ine][0]]})` : c.name;
   $("viewer-sights").textContent = new Intl.ListFormat("es").format(c.sights);
-  for (const by of [1, -1]) new Image().src = `img/m/${step(c, by).ine}.webp`;
+  for (const by of [1, -1]) new Image().src = `img/m/${step(c, by).file}`;
   return Promise.race([photo.decode().catch(() => {}), new Promise((r) => setTimeout(r, 500))]);
 }
 function sharpen(c) { // the large picture, once nothing moves
   const big = new Image();
-  big.src = `img/l/${c.ine}.webp`;
+  big.src = `img/l/${c.file}`;
   big.decode().then(() => { if (viewed === c && !closing) photo.src = big.src; }, () => {});
 }
 function play(el, frames, options) {
@@ -652,7 +652,7 @@ function render() {
   hits = q ? find(q) : past.length ? past : ready.slice(0, 6);
   $("q-clear").hidden = !input.value;
   list.innerHTML = (q ? "" : `<li class="head" role="presentation">${past.length ? "Búsquedas recientes" : "Las más pobladas"}</li>`)
-    + (hits.map((c, i) => `<li id="r${i}" role="option" aria-selected="false">${c.ready ? `<img src="img/s/${c.ine}.webp" alt="" width="320" height="269">` : `<span class="lot"></span>`}<span><b>${esc(c.name)}</b><small>${esc(c.prov === c.name ? regionOf(c) : c.prov)}${c.ready ? "" : ", sin maqueta"}</small></span></li>`).join("")
+    + (hits.map((c, i) => `<li id="r${i}" role="option" aria-selected="false">${c.ready ? `<img src="img/s/${c.file}" alt="" width="320" height="269">` : `<span class="lot"></span>`}<span><b>${esc(c.name)}</b><small>${esc(c.prov === c.name ? regionOf(c) : c.prov)}${c.ready ? "" : ", sin maqueta"}</small></span></li>`).join("")
     || `<li class="none">${cities === ready ? "Cargando los pueblos…" : "No hay resultados."}</li>`);
   show(true);
   mark(q && hits.length ? 0 : -1);
